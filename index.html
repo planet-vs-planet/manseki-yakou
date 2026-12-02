@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>終点のない夜行列車 ― 乗車券</title>
+<!--
+====================================================================
+MUSE向け 仕様書（このファイルを更新するときはここを読む）
+====================================================================
+さわる場所は原則として1つだけ。<script id="app"> と <style> は変更禁止。
+
+設定 <script id="state"> … JSON
+passengers いまの乗客数（整数）。Instagramの実フォロワー数と一致させる。
+推測や概数で書かない。必ず実績の数字だけを入れる。
+capacity 定員（10000。企画の根幹なので変更しない）
+day いま何日目か（整数）
+cars[] 連結済みの車両リスト。完成した車両だけを末尾に追記する。
+name 車両名（例「食堂車」）
+role 集まった役割（例「シェフ」）
+members その役割で集まった人数（完成条件は9人）
+day 連結された日（DAYの数字）
+note 補足（省略可。事実だけ、1文まで）
+※ 既存の cars を消したり書き換えたりしない。増やすときは末尾に足すだけ。
+※ passengers と cars を変えたら、表示は自動で追随する（HTML側の手直し不要）。
+
+座席の決まり（<script id="app"> 内のロジック。変更禁止）
+ユーザー名をハッシュ化して座席番号（1〜10000）を決定的に決めている。
+同じ名前には常に同じ席が出る。ここを変えると全員の席が変わってしまうので、
+ロジック・定数（per=1667 など）は絶対に触らない。
+
+日次更新の手順
+1. passengers を当日の実フォロワー数に書き換える
+2. 新しい車両が完成していたら cars の末尾に1件足す
+3. JSONの形が壊れていないか確認してから保存・公開する
+====================================================================
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@500;700;800&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{
+--night:#070d1d; --night2:#0b1428; --panel:#0e1930; --panel2:#111f3a;
+--gold:#c9a44c; --gold2:#e8cf8f; --gold-dim:#8a713a;
+--ink:#e9e4d4; --ink-dim:#9aa3b8; --line:#26355a;
+--paper:#efe6cf; --paper-ink:#232a3d;
+--danger:#b03a30;
+--serif:"Shippori Mincho B1","Hiragino Mincho ProN","Yu Mincho",serif;
+--sans:"Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;
+color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+background:
+radial-gradient(120% 60% at 50% -10%, #16244a 0%, transparent 60%),
+linear-gradient(180deg, var(--night2), var(--night) 40%);
+color:var(--ink); font-family:var(--sans);
+min-height:100vh; padding:0 14px 56px;
+}
+.wrap{max-width:520px;margin:0 auto}
+
+/* ---------- ヘッダー ---------- */
+header{text-align:center;padding:34px 6px 6px}
+.trainart{width:100%;max-width:440px;height:auto;display:block;margin:0 auto 10px}
+h1{
+font-family:var(--serif); font-weight:800; letter-spacing:.14em;
+font-size:clamp(24px,7vw,34px); color:var(--gold2);
+text-shadow:0 0 24px rgba(201,164,76,.25);
+}
+.tagline{margin-top:8px;color:var(--ink-dim);font-size:13px;line-height:1.9;letter-spacing:.06em}
+.tagline b{color:var(--ink);font-weight:700}
+
+/* ---------- カウンター ---------- */
+.counter{
+margin-top:22px;background:linear-gradient(180deg,var(--panel2),var(--panel));
+border:1px solid var(--line);border-radius:14px;padding:18px 18px 16px;
+}
+.counter .row{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.counter .label{font-size:12px;letter-spacing:.22em;color:var(--ink-dim)}
+.counter .num{font-family:var(--serif);font-size:34px;font-weight:800;color:var(--ink)}
+.counter .num small{font-size:14px;color:var(--ink-dim);margin-left:4px}
+.counter .remain{margin-top:6px;font-size:13px;color:var(--gold2);letter-spacing:.05em}
+.bar{margin-top:12px;height:8px;border-radius:99px;background:#0a1122;border:1px solid var(--line);overflow:hidden}
+.bar i{display:block;height:100%;min-width:2px;border-radius:99px;
+background:linear-gradient(90deg,var(--gold-dim),var(--gold),var(--gold2));
+box-shadow:0 0 12px rgba(201,164,76,.55)}
+.counter .note{margin-top:10px;font-size:11.5px;color:var(--ink-dim);line-height:1.8}
+
+/* ---------- セクション共通 ---------- */
+section{margin-top:30px}
+h2{
+font-family:var(--serif);font-size:18px;font-weight:700;letter-spacing:.18em;color:var(--gold2);
+display:flex;align-items:center;gap:12px;margin-bottom:12px;
+}
+h2::before,h2::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,transparent,var(--gold-dim),transparent)}
+.lead{font-size:13px;color:var(--ink-dim);line-height:1.9;margin-bottom:14px}
+
+/* ---------- 検索 ---------- */
+.search{display:flex;gap:8px}
+.search input{
+flex:1;min-width:0;background:#0a1122;border:1px solid var(--line);border-radius:10px;
+color:var(--ink);font-family:var(--sans);font-size:16px;padding:13px 14px;outline:none;
+}
+.search input:focus{border-color:var(--gold)}
+.search button{
+border:1px solid var(--gold-dim);border-radius:10px;cursor:pointer;
+background:linear-gradient(180deg,#2a2110,#1c1608);color:var(--gold2);
+font-family:var(--serif);font-weight:700;font-size:15px;letter-spacing:.12em;padding:0 20px;
+}
+.search button:active{transform:translateY(1px)}
+.hint{margin-top:8px;font-size:11.5px;color:var(--ink-dim);line-height:1.8}
+
+/* ---------- 乗車券 ---------- */
+.ticket{
+margin-top:18px;background:linear-gradient(160deg,#f4ecd6,var(--paper) 55%,#e3d7b8);
+color:var(--paper-ink);border-radius:12px;overflow:hidden;
+box-shadow:0 14px 34px rgba(0,0,0,.5), inset 0 0 0 1px rgba(120,95,40,.35);
+display:none;
+}
+.ticket.show{display:block;animation:rise .45s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.ticket .thead{
+display:flex;justify-content:space-between;align-items:center;
+padding:12px 18px 10px;border-bottom:1px solid rgba(120,95,40,.35);
+font-family:var(--serif);
+}
+.ticket .thead .t{font-weight:800;letter-spacing:.3em;font-size:15px}
+.ticket .thead .c{font-size:11px;letter-spacing:.18em;color:#7a6a3d}
+.ticket .tbody{padding:16px 18px 6px}
+.ticket .who{font-size:13px;color:#5c5540;letter-spacing:.05em}
+.ticket .who b{color:var(--paper-ink);font-size:15px}
+.seatline{display:flex;align-items:baseline;gap:14px;margin-top:8px;flex-wrap:wrap}
+.seatline .car{font-family:var(--serif);font-size:21px;font-weight:700}
+.seatline .seatno{font-family:var(--serif);font-size:40px;font-weight:800;line-height:1}
+.seatline .seatno small{font-size:15px;font-weight:700}
+.seatline .type{font-size:13px;background:#232a3d;color:var(--paper);
+padding:4px 10px;border-radius:99px;letter-spacing:.1em}
+.ticket .meta{margin-top:10px;font-size:11.5px;color:#6d6448;line-height:1.9}
+.perf{
+margin:12px 0 0;height:0;border-top:2px dashed rgba(120,95,40,.5);position:relative;
+}
+.perf::before,.perf::after{content:"";position:absolute;top:-9px;width:18px;height:18px;border-radius:50%;background:var(--night)}
+.perf::before{left:-24px}.perf::after{right:-24px}
+.ticket .tfoot{padding:10px 18px 16px;font-size:11px;color:#6d6448;letter-spacing:.08em;line-height:1.9}
+.ticket.secret-ticket{background:linear-gradient(160deg,#1a0505,#0d0203 60%,#160404);color:#e8d9c9;
+box-shadow:0 14px 34px rgba(0,0,0,.7), inset 0 0 0 1px rgba(176,58,48,.5)}
+.ticket.secret-ticket .thead{border-bottom-color:rgba(176,58,48,.4)}
+.ticket.secret-ticket .thead .c{color:#c07a6a}
+.ticket.secret-ticket .who{color:#a88f7d}.ticket.secret-ticket .who b{color:#f2e4d5}
+.ticket.secret-ticket .type{background:#3d0f0c;color:#f0c9bb}
+.ticket.secret-ticket .meta,.ticket.secret-ticket .tfoot{color:#a88f7d}
+.ticket.secret-ticket .perf{border-top-color:rgba(176,58,48,.45)}
+
+/* ---------- 眺め ---------- */
+.viewbox{margin-top:16px;display:none}
+.viewbox.show{display:block;animation:rise .45s ease both}
+.windowframe{
+border-radius:120px 120px 18px 18px/90px 90px 18px 18px;
+padding:12px;background:linear-gradient(180deg,#1b2a4d,#0c1526);
+border:1px solid var(--line);
+box-shadow:inset 0 0 0 2px rgba(201,164,76,.18), 0 14px 30px rgba(0,0,0,.45);
+}
+.windowframe svg{display:block;width:100%;height:auto;border-radius:104px 104px 10px 10px/76px 76px 10px 10px}
+.viewcap{margin-top:10px;text-align:center;font-family:var(--serif);font-size:14.5px;letter-spacing:.08em;color:var(--ink)}
+.viewsub{margin-top:5px;text-align:center;font-size:12px;color:var(--gold2);letter-spacing:.1em}
+.secretline{
+margin-top:12px;display:none;font-size:12px;color:#c99a8f;text-align:center;letter-spacing:.06em;line-height:1.9;
+}
+.secretline.show{display:block}
+
+/* ---------- 7号車 ---------- */
+.car7{
+background:radial-gradient(90% 120% at 50% 0%, #141d38 0%, #080d1c 70%);
+border:1px solid #1d2947;border-radius:14px;padding:22px 18px 20px;text-align:center;
+}
+.car7 svg{width:170px;max-width:60%;height:auto}
+.car7 .c7title{font-family:var(--serif);font-size:17px;letter-spacing:.24em;color:var(--ink);margin-top:14px}
+.car7 .c7text{margin-top:9px;font-size:12.5px;color:var(--ink-dim);line-height:2}
+.car7 .c7text b{color:#d8b25f;font-weight:700}
+.signsway{transform-origin:50% 0;animation:sway 5.5s ease-in-out infinite}
+@keyframes sway{0%,100%{transform:rotate(1.6deg)}50%{transform:rotate(-1.6deg)}}
+.doorlight{animation:flicker 7s linear infinite}
+@keyframes flicker{0%,93%,96%,100%{opacity:.55}94%,95%{opacity:.15}}
+
+/* ---------- 連結車両 ---------- */
+.carlist{display:flex;flex-direction:column;gap:8px}
+.caritem{
+display:flex;align-items:center;gap:12px;background:var(--panel);
+border:1px solid var(--line);border-left:3px solid var(--gold);
+border-radius:10px;padding:12px 14px;
+}
+.caritem .nm{font-family:var(--serif);font-weight:700;font-size:16px;letter-spacing:.1em}
+.caritem .dt{margin-left:auto;text-align:right;font-size:11px;color:var(--ink-dim);line-height:1.7}
+.caritem .dt b{color:var(--gold2);font-weight:700}
+.empty{
+border:1px dashed var(--line);border-radius:10px;padding:16px;text-align:center;
+color:var(--ink-dim);font-size:12.5px;line-height:1.9;
+}
+
+footer{margin-top:40px;text-align:center;color:var(--ink-dim);font-size:11px;line-height:2;letter-spacing:.08em}
+footer.gold{color:var(--gold2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+<svg class="trainart" viewBox="0 0 440 92" aria-hidden="true">
+<rect x="0" y="74" width="440" height="2" fill="#26355a"/>
+<g fill="#0e1930" stroke="#c9a44c" stroke-width="1.6">
+<rect x="8" y="30" width="86" height="38" rx="7"/>
+<rect x="102" y="30" width="86" height="38" rx="7"/>
+<rect x="196" y="30" width="86" height="38" rx="7"/>
+<rect x="290" y="30" width="86" height="38" rx="7"/>
+</g>
+<g fill="#e8cf8f">
+<rect x="20" y="42" width="13" height="13" rx="2"/><rect x="42" y="42" width="13" height="13" rx="2"/><rect x="64" y="42" width="13" height="13" rx="2"/>
+<rect x="114" y="42" width="13" height="13" rx="2"/><rect x="136" y="42" width="13" height="13" rx="2"/><rect x="158" y="42" width="13" height="13" rx="2"/>
+<rect x="208" y="42" width="13" height="13" rx="2"/><rect x="230" y="42" width="13" height="13" rx="2"/><rect x="252" y="42" width="13" height="13" rx="2"/>
+<rect x="302" y="42" width="13" height="13" rx="2"/><rect x="324" y="42" width="13" height="13" rx="2"/>
+</g>
+<g>
+<rect x="346" y="42" width="13" height="13" rx="2" fill="#3a1410"/>
+<rect x="392" y="26" width="40" height="42" rx="6" fill="#05070f" stroke="#5a2020" stroke-width="1.6"/>
+<rect x="403" y="36" width="18" height="20" rx="2" fill="#12060a"/>
+</g>
+<g fill="#9aa3b8">
+<circle cx="30" cy="72" r="5"/><circle cx="72" cy="72" r="5"/>
+<circle cx="124" cy="72" r="5"/><circle cx="166" cy="72" r="5"/>
+<circle cx="218" cy="72" r="5"/><circle cx="260" cy="72" r="5"/>
+<circle cx="312" cy="72" r="5"/><circle cx="354" cy="72" r="5"/>
+<circle cx="412" cy="72" r="5" fill="#4a4a55"/>
+</g>
+</svg>
+<h1>終点のない夜行列車</h1>
+<p class="tagline">
+10,000席の夜行列車。フォローすると、<b>あなたの名前の席</b>ができます。<br>
+満席になった夜、この列車は発車します。終点は、誰も知りません。
+</p>
+</header>
+
+<div class="counter">
+<div class="row">
+<span class="label">現在の乗客</span>
+<span class="num"><span id="paxNum">0</span><small>人</small></span>
+</div>
+<div class="remain" id="remainText">満席まで あと ― 人</div>
+<div class="bar"><i id="barFill" style="width:0%"></i></div>
+<p class="note">定員10,000人。満席になったら発車し、終点で「7号車」の鍵が開きます。</p>
+</div>
+
+<section>
+<h2>乗車券を探す</h2>
+<p class="lead">Instagramのユーザー名を入れると、あなたの席がわかります。ほかの人のユーザー名を調べることもできます。その人の席と、その席からの眺めが見られます ― 中には、見てはいけないものも。</p>
+<form class="search" id="searchForm">
+<input id="nameInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ユーザー名（例：suizokukan1app）">
+<button type="submit">探す</button>
+</form>
+<p class="hint">@はあってもなくても大丈夫です。同じ名前には、いつも同じ席が出ます。</p>
+
+<div class="ticket" id="ticket">
+<div class="thead"><span class="t">乗 車 券</span><span class="c" id="ticketClass">NIGHT EXPRESS</span></div>
+<div class="tbody">
+<div class="who">乗客　<b id="tName">@―</b>　様</div>
+<div class="seatline">
+<span class="car" id="tCar">―号車</span>
+<span class="seatno"><span id="tSeat">―</span><small>番</small></span>
+<span class="type" id="tType">―</span>
+</div>
+<div class="meta" id="tMeta">―</div>
+</div>
+<div class="perf"></div>
+<div class="tfoot">この乗車券は終点まで有効です。下車はできません。<br>※ 7号車への立ち入りは固く禁止されています。</div>
+</div>
+
+<div class="viewbox" id="viewbox">
+<div class="windowframe" id="windowframe"></div>
+<p class="viewcap" id="viewcap">―</p>
+<p class="viewsub">この景色は、あなたの席からしか見えません。</p>
+<p class="secretline" id="secretline"></p>
+</div>
+</section>
+
+<section>
+<h2>7号車</h2>
+<div class="car7">
+<svg viewBox="0 0 200 240" aria-hidden="true">
+<rect x="30" y="8" width="140" height="224" rx="10" fill="#0a1122" stroke="#2c3a5f" stroke-width="2"/>
+<rect x="46" y="24" width="108" height="192" rx="6" fill="#101a33" stroke="#3d4f7d" stroke-width="2"/>
+<rect x="66" y="42" width="68" height="74" rx="4" fill="#05070f" stroke="#2c3a5f" stroke-width="1.6"/>
+<circle cx="100" cy="79" r="17" fill="#0d1526"/>
+<path d="M100 62 a17 17 0 0 1 0 34 a13 13 0 0 0 0-34z" fill="#1d2a4a" opacity=".8"/>
+<rect x="46" y="128" width="108" height="2" fill="#2c3a5f"/>
+<rect x="46" y="168" width="108" height="2" fill="#2c3a5f"/>
+<circle cx="140" cy="148" r="5" fill="#c9a44c"/>
+<rect class="doorlight" x="52" y="212" width="96" height="4" rx="2" fill="#c9a44c" opacity=".55"/>
+<g class="signsway">
+<line x1="100" y1="118" x2="100" y2="128" stroke="#8a713a" stroke-width="2"/>
+<g transform="rotate(-3 100 148)">
+<rect x="64" y="128" width="72" height="40" rx="4" fill="#e8ddba" stroke="#8a713a" stroke-width="2"/>
+<text x="100" y="156" text-anchor="middle" font-family="Shippori Mincho B1, serif" font-weight="800" font-size="19" fill="#7c1f16" letter-spacing="2">開けるな</text>
+</g>
+</g>
+</svg>
+<p class="c7title">― 7号車 ―</p>
+<p class="c7text">
+この列車は6両編成のはずでした。なのに夜になると、後ろに7両目が連結されています。<br>
+乗務員の名簿にも、編成表にもない車両。ドアには「開けるな」の札。<br>
+中から、ときどき音がします。<br>
+<b>満席になったら発車し、終点で、このドアが開きます。</b>
+</p>
+</div>
+</section>
+
+<section>
+<h2>連結済みの車両</h2>
+<p class="lead">同じ役割が9人集まると、新しい車両が連結されます。コメントで「座席番号＋役割」を教えてください。</p>
+<div class="carlist" id="carlist"></div>
+</section>
+
+<footer>
+終点のない夜行列車 ― 乗車券売り場<br>
+<span class="gold">フォローすると、あなたの席ができます。</span>
+</footer>
+
+</div>
+
+<script id="state" type="application/json">
+{
+"title": "終点のない夜行列車",
+"passengers": 0,
+"capacity": 10000,
+"day": 0,
+"cars": []
+}
+</script>
+
+<script id="app">
+(function(){
+"use strict";
+var state = JSON.parse(document.getElementById("state").textContent);
+
+/* ---------- カウンター ---------- */
+var cap = state.capacity || 10000;
+var pax = state.passengers || 0;
+document.getElementById("paxNum").textContent = pax.toLocaleString("ja-JP");
+var remain = Math.max(0, cap - pax);
+document.getElementById("remainText").textContent =
+remain > 0? ("満席まで あと " + remain.toLocaleString("ja-JP") + " 人"): "満席です。まもなく発車します。";
+document.getElementById("barFill").style.width = Math.min(100, pax / cap * 100) + "%";
+
+/* ---------- 連結車両 ---------- */
+var list = document.getElementById("carlist");
+if (state.cars && state.cars.length) {
+state.cars.forEach(function(c){
+var d = document.createElement("div");
+d.className = "caritem";
+var dt = "DAY " + c.day + " 連結";
+if (c.role) dt = c.role + " " + (c.members || 9) + "人 ／ DAY " + c.day + " 連結";
+d.innerHTML = '<span class="nm"></span><span class="dt"><b></b></span>';
+d.querySelector(".nm").textContent = c.name;
+d.querySelector(".dt b").textContent = dt;
+if (c.note) {
+var n = document.createElement("div");
+n.style.cssText = "font-size:11px;color:var(--ink-dim);width:100%";
+n.textContent = c.note;
+d.style.flexWrap = "wrap";
+d.appendChild(n);
+}
+list.appendChild(d);
+});
+} else {
+var e = document.createElement("div");
+e.className = "empty";
+e.textContent = "まだ連結されていません。最初の車両は、あなたの役割から生まれるかもしれません。";
+list.appendChild(e);
+}
+
+/* ---------- ハッシュと乱数（決定的） ---------- */
+function hashStr(s){
+var h = 0x811c9dc5;
+for (var i = 0; i < s.length; i++){
+h ^= s.charCodeAt(i);
+h = Math.imul(h, 0x01000193) >>> 0;
+}
+return h >>> 0;
+}
+function mulberry32(a){
+return function(){
+a |= 0; a = a + 0x6D2B79F5 | 0;
+var t = Math.imul(a ^ a >>> 15, 1 | a);
+t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+return ((t ^ t >>> 14) >>> 0) / 4294967296;
+};
+}
+
+var SEAT_TYPES = ["窓側", "通路側", "寝台・下段", "寝台・上段", "ボックス席 窓側", "ボックス席 通路側"];
+var PER_CAR = 1667; /* 6両 × 1667 = 10002 ≧ 10000 */
+
+function seatFor(rawName){
+var name = rawName.trim().replace(/^@+/, "").toLowerCase();
+if (!name) return null;
+var h = hashStr(name);
+var seat = h % 10000 + 1;
+var car = Math.min(6, Math.floor((seat - 1) / PER_CAR) + 1);
+var pos = seat - (car - 1) * PER_CAR;
+var type = SEAT_TYPES[hashStr(name + "#type") % SEAT_TYPES.length];
+return { name: name, hash: h, seat: seat, car: car, pos: pos, type: type};
+}
+
+/* ---------- 窓の景色（SVG生成） ---------- */
+var SCENES = ["plain", "mountain", "sea", "city", "tunnel", "snow"];
+var CAPTIONS = {
+plain: "いま、列車は星降る高原を走っています。",
+mountain:"いま、列車は月明かりの山あいを走っています。",
+sea: "いま、列車は夜の海沿いを走っています。",
+city: "いま、列車は眠らない街を抜けていきます。",
+tunnel: "いま、列車は長いトンネルの中です。もうすぐ抜けます。",
+snow: "いま、列車は雪原を走っています。"
+};
+
+function buildView(info){
+var rng = mulberry32(info.hash ^ 0x9e3779b9);
+var scene = SCENES[Math.floor(rng() * SCENES.length)];
+var W = 400, H = 300;
+var p = [];
+p.push('<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" role="img">');
+p.push('<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">'
++ '<stop offset="0" stop-color="#060b1e"/><stop offset=".62" stop-color="#0d1834"/>'
++ '<stop offset="1" stop-color="#16264d"/></linearGradient></defs>');
+p.push('<rect width="' + W + '" height="' + H + '" fill="url(#sky)"/>');
+
+var i, x, y, r;
+/* 星 */
+if (scene!== "tunnel") {
+var nStars = 46 + Math.floor(rng() * 40);
+for (i = 0; i < nStars; i++){
+x = (rng() * W).toFixed(1); y = (rng() * H * 0.62).toFixed(1);
+r = (rng() * 1.3 + 0.4).toFixed(2);
+p.push('<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="#e9e4d4" opacity="' + (0.35 + rng() * 0.6).toFixed(2) + '"/>');
+}
+if (rng() < 0.5) { /* 流れ星 */
+var sx = 60 + rng() * 240, sy = 30 + rng() * 60;
+p.push('<line x1="' + sx + '" y1="' + sy + '" x2="' + (sx + 52) + '" y2="' + (sy + 20) + '" stroke="#e8cf8f" stroke-width="1.6" opacity=".8"/>');
+p.push('<circle cx="' + sx + '" cy="' + sy + '" r="2" fill="#fff"/>');
+}
+/* 月 */
+var mx = 56 + rng() * 280, my = 42 + rng() * 46, mr = 17 + rng() * 9;
+p.push('<circle cx="' + mx + '" cy="' + my + '" r="' + mr + '" fill="#efe6cf"/>');
+p.push('<circle cx="' + (mx + mr * 0.45) + '" cy="' + (my - mr * 0.2) + '" r="' + (mr * 0.82) + '" fill="#0a1329" opacity="' + (rng() * 0.55).toFixed(2) + '"/>');
+}
+
+if (scene === "plain") {
+p.push('<path d="M0 218 Q 90 178 190 206 T 400 196 V300 H0 Z" fill="#0c1a30"/>');
+p.push('<path d="M0 252 Q 120 224 230 244 T 400 238 V300 H0 Z" fill="#081222"/>');
+for (i = 0; i < 7; i++){ /* 遠くの灯 */
+x = 20 + rng() * 360; y = 214 + rng() * 26;
+p.push('<circle cx="' + x.toFixed(0) + '" cy="' + y.toFixed(0) + '" r="1.8" fill="#e8cf8f" opacity=".85"/>');
+}
+} else if (scene === "mountain") {
+var peaks = "";
+var base = 232, px = -10;
+peaks = "M-10 300 L-10 " + base;
+while (px < W + 20) {
+var pw = 60 + rng() * 80, ph = 60 + rng() * 90;
+peaks += " L" + (px + pw / 2) + " " + (base - ph) + " L" + (px + pw) + " " + base;
+/* 雪冠 */
+p.push('<path d="M' + (px + pw / 2 - 11) + ' ' + (base - ph + 15) + ' L' + (px + pw / 2) + ' ' + (base - ph) + ' L' + (px + pw / 2 + 11) + ' ' + (base - ph + 15) + ' L' + (px + pw / 2 + 4) + ' ' + (base - ph + 9) + ' L' + (px + pw / 2 - 4) + ' ' + (base - ph + 10) + ' Z" fill="#dfe7f2" opacity=".9"/>');
+px += pw;
+}
+peaks += " L410 300 Z";
+p.push('<path d="' + peaks + '" fill="#0a1626"/>');
+p.push('<path d="M0 262 Q 140 244 400 258 V300 H0 Z" fill="#060d1a"/>');
+} else if (scene === "sea") {
+p.push('<rect y="196" width="400" height="104" fill="#081426"/>');
+p.push('<line x1="0" y1="196" x2="400" y2="196" stroke="#33507c" stroke-width="1.4"/>');
+for (i = 0; i < 26; i++){ /* 月の反射と波 */
+x = 30 + rng() * 340; y = 206 + rng() * 82;
+var wlen = 8 + rng() * 26;
+p.push('<line x1="' + x.toFixed(0) + '" y1="' + y.toFixed(0) + '" x2="' + (x + wlen).toFixed(0) + '" y2="' + y.toFixed(0) + '" stroke="#7d9cc4" stroke-width="1.3" opacity="' + (0.25 + rng() * 0.5).toFixed(2) + '"/>');
+}
+p.push('<path d="M0 300 V272 Q 60 262 120 272 T 400 270 V300 Z" fill="#05090f"/>');
+} else if (scene === "city") {
+var bx = -6;
+while (bx < W + 10) {
+var bw = 26 + rng() * 40, bh = 90 + rng() * 130, by = 300 - bh;
+p.push('<rect x="' + bx.toFixed(0) + '" y="' + by.toFixed(0) + '" width="' + bw.toFixed(0) + '" height="' + bh.toFixed(0) + '" fill="#05090f"/>');
+var cols = Math.max(1, Math.floor(bw / 11)), rows = Math.max(2, Math.floor(bh / 16));
+for (var cx = 0; cx < cols; cx++) for (var cy = 0; cy < rows; cy++) {
+if (rng() < 0.42) {
+p.push('<rect x="' + (bx + 5 + cx * 11).toFixed(0) + '" y="' + (by + 8 + cy * 16).toFixed(0) + '" width="5.5" height="7.5" fill="' + (rng() < 0.8? "#e8cf8f": "#bcd3ff") + '" opacity="' + (0.55 + rng() * 0.45).toFixed(2) + '"/>');
+}
+}
+bx += bw + 3 + rng() * 8;
+}
+p.push('<rect y="294" width="400" height="6" fill="#03050a"/>');
+} else if (scene === "tunnel") {
+p.push('<rect width="400" height="300" fill="#04060c"/>');
+for (i = 0; i < 9; i++){ /* 通り過ぎる灯 */
+y = 40 + i * 28 + rng() * 8;
+var len = 60 + rng() * 150;
+p.push('<line x1="' + (rng() * 120).toFixed(0) + '" y1="' + y.toFixed(0) + '" x2="' + (120 + len).toFixed(0) + '" y2="' + y.toFixed(0) + '" stroke="#5f708f" stroke-width="2" opacity="' + (0.2 + rng() * 0.4).toFixed(2) + '"/>');
+}
+p.push('<ellipse cx="352" cy="150" rx="26" ry="86" fill="#22355c" opacity=".55"/>');
+p.push('<ellipse cx="352" cy="150" rx="12" ry="52" fill="#3d5a8f" opacity=".5"/>');
+} else if (scene === "snow") {
+p.push('<path d="M0 226 Q 110 200 220 220 T 400 214 V300 H0 Z" fill="#cdd9ea"/>');
+p.push('<path d="M0 262 Q 140 240 400 254 V300 H0 Z" fill="#e6edf7"/>');
+for (i = 0; i < 6; i++){ /* 松 */
+x = 16 + rng() * 360; y = 208 + rng() * 34; var s = 0.7 + rng() * 0.7;
+p.push('<g fill="#0d2136"><path d="M' + x + ' ' + y + ' l' + (11 * s) + ' ' + (26 * s) + ' h-' + (22 * s) + ' Z"/><path d="M' + x + ' ' + (y + 12 * s) + ' l' + (13 * s) + ' ' + (26 * s) + ' h-' + (26 * s) + ' Z"/></g>');
+}
+for (i = 0; i < 60; i++){ /* 降る雪 */
+x = (rng() * W).toFixed(1); y = (rng() * H).toFixed(1);
+p.push('<circle cx="' + x + '" cy="' + y + '" r="' + (1 + rng() * 1.8).toFixed(1) + '" fill="#ffffff" opacity="' + (0.4 + rng() * 0.55).toFixed(2) + '"/>');
+}
+}
+
+/* 天気のバリエーション：雨 */
+if (scene!== "tunnel" && scene!== "snow" && rng() < 0.22) {
+var rain = "";
+for (i = 0; i < 42; i++){
+x = rng() * W; y = rng() * H;
+rain += '<line x1="' + x.toFixed(0) + '" y1="' + y.toFixed(0) + '" x2="' + (x - 4).toFixed(0) + '" y2="' + (y + 13).toFixed(0) + '" stroke="#9db8d9" stroke-width="1" opacity=".35"/>';
+}
+p.push(rain);
+}
+p.push("</svg>");
+return { svg: p.join(""), caption: CAPTIONS[scene]};
+}
+
+/* ---------- 秘密の仕掛け ---------- */
+var SECRETS = [
+"……いま、後ろの車両から音がした気がしました。",
+"車掌が言っていました。この列車の乗客名簿には、ときどき知らない名前が混ざるそうです。",
+"あなたの席の真後ろは、7号車とつながっているかもしれません。",
+"窓の外、一瞬だけこちらを見ている影がありました。気のせいだといいのですが。",
+"この席の前の乗客は、終点まで起きていられなかったそうです。"
+];
+
+/* ---------- 検索 ---------- */
+var form = document.getElementById("searchForm");
+form.addEventListener("submit", function(ev){
+ev.preventDefault();
+var info = seatFor(document.getElementById("nameInput").value);
+if (!info) return;
+
+var ticket = document.getElementById("ticket");
+var is666 = info.seat === 666;
+ticket.className = "ticket show" + (is666? " secret-ticket": "");
+document.getElementById("ticketClass").textContent = is666? "？？？ ― UNLISTED": "NIGHT EXPRESS";
+document.getElementById("tName").textContent = "@" + info.name;
+
+var secret = document.getElementById("secretline");
+secret.className = "secretline";
+secret.textContent = "";
+
+if (is666) {
+document.getElementById("tCar").textContent = "7号車";
+document.getElementById("tSeat").textContent = "666";
+document.getElementById("tType").textContent = "立ち入り禁止";
+document.getElementById("tMeta").textContent =
+"その席は、編成表に載っていません。名簿にあるのは、あなたの名前だけです。ドアには近づかないでください。";
+} else {
+document.getElementById("tCar").textContent = info.car + "号車";
+document.getElementById("tSeat").textContent = info.seat.toLocaleString("ja-JP");
+document.getElementById("tType").textContent = info.type;
+document.getElementById("tMeta").textContent =
+info.car + "号車の " + info.pos.toLocaleString("ja-JP") + " 番目の席です。出発は満席になった夜。終点のアナウンスは、まだ流れていません。";
+if (info.hash % 17 === 0) {
+secret.textContent = SECRETS[info.hash % SECRETS.length];
+secret.className = "secretline show";
+}
+}
+
+var view = buildView(info);
+document.getElementById("windowframe").innerHTML = view.svg;
+document.getElementById("viewcap").textContent =
+is666? "……窓の外は、真っ暗で何も見えません。なのに、音だけが聞こえます。": view.caption;
+document.getElementById("viewbox").className = "viewbox show";
+ticket.scrollIntoView({ behavior: "smooth", block: "center"});
+});
+})();
+</script>
+</body>
+</html>
